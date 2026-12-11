@@ -26,7 +26,7 @@ From this folder you can also run:
 python surveillance_map_gui.py
 ```
 
-The photo folder starts at `C:\Users\matth\Pictures\Surveillance_Photos`. The output folder starts at `C:\Users\matth\Pictures\Surveillance_Maps`, and the app creates that folder if it is missing. Use Browse to pick other folders. There is no account and no telemetry. Opening the finished map loads OpenStreetMap tiles in the browser. Each GPS cell in the PDF is a link to Google Maps.
+The photo folder starts at `C:\Users\username\Pictures\Surveillance_Photos`. The output folder starts at `C:\Users\username\Pictures\Surveillance_Maps`, and the app creates that folder if it is missing. Use Browse to pick other folders. There is no account and no telemetry. Opening the finished map loads OpenStreetMap tiles in the browser. Each GPS cell in the PDF is a link to Google Maps.
 
 ## What the program does
 
