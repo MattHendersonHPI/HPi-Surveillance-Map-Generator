@@ -1,0 +1,19 @@
+HPi Surveillance Map Generator
+==============================
+
+Location: C:\Projects\HPi Surveillance Map Generator
+
+Root
+----
+  surveillance_map_gui.py              Main app
+  HPi Surveillance Map Generator.bat   Launcher (uses local venv)
+  requirements.txt
+  venv/
+  assets/logo.png
+
+docs/
+-----
+  Instructions-Surveillance-Map.txt
+  FOLDER_LAYOUT.txt
+
+archive/                           Old drafts and experiments

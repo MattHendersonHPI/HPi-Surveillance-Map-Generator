@@ -1,0 +1,5 @@
+customtkinter==5.2.2
+pillow==12.1.1
+folium>=0.15.0
+exifread>=3.0.0
+fpdf2>=2.7.0

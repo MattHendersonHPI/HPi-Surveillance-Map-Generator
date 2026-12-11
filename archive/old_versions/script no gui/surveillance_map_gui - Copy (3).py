@@ -1,0 +1,311 @@
+import os
+import customtkinter as ctk
+from tkinter import filedialog, messagebox, ttk
+import folium
+import exifread
+from PIL import Image
+import io
+import time
+import threading
+from pathlib import Path
+from datetime import datetime
+import webbrowser
+from fpdf import FPDF
+
+ctk.set_appearance_mode("System")
+ctk.set_default_color_theme("blue")
+
+class SurveillanceMapGUI(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title("Surveillance Photo Map Generator")
+        self.geometry("800x700")
+        self.resizable(True, True)
+
+        self.photo_folder_var = ctk.StringVar(value=r"C:\Users\matth\Pictures\Surveillance_Photos")
+        self.output_folder_var = ctk.StringVar(value=r"C:\Users\matth\Pictures\Surveillance_Maps")
+        self.status_var = ctk.StringVar(value="Select folder and start scanning...")
+        self.progress_var = ctk.DoubleVar(value=0.0)
+
+        self.processing = False
+        self.all_files = []          # list of filenames
+        self.locations = []          # parsed GPS data
+        self.photo_vars = {}         # dict of BooleanVar for checkboxes
+        self.photo_list_frame = None
+
+        self.build_ui()
+        self.create_default_dirs()
+
+    def create_default_dirs(self):
+        os.makedirs(self.output_folder_var.get(), exist_ok=True)
+
+    def build_ui(self):
+        pad = 15
+
+        # Header
+        ctk.CTkLabel(self, text="Surveillance Photo Map Generator", font=ctk.CTkFont(size=20, weight="bold")).pack(pady=(20, 10))
+
+        # Folders
+        frame_folders = ctk.CTkFrame(self)
+        frame_folders.pack(fill="x", padx=pad, pady=10)
+
+        ctk.CTkLabel(frame_folders, text="Photos Folder:").grid(row=0, column=0, sticky="w", padx=10, pady=8)
+        ctk.CTkEntry(frame_folders, textvariable=self.photo_folder_var, width=450).grid(row=0, column=1, padx=10, pady=8)
+        ctk.CTkButton(frame_folders, text="Browse", width=100, command=self.browse_photos).grid(row=0, column=2, padx=10)
+
+        ctk.CTkLabel(frame_folders, text="Output Folder:").grid(row=1, column=0, sticky="w", padx=10, pady=8)
+        ctk.CTkEntry(frame_folders, textvariable=self.output_folder_var, width=450).grid(row=1, column=1, padx=10, pady=8)
+        ctk.CTkButton(frame_folders, text="Browse", width=100, command=self.browse_output).grid(row=1, column=2, padx=10)
+
+        # Status & Progress
+        self.status_label = ctk.CTkLabel(self, textvariable=self.status_var, font=ctk.CTkFont(size=12))
+        self.status_label.pack(pady=10)
+
+        self.progress = ctk.CTkProgressBar(self, width=700, height=20, mode="determinate", variable=self.progress_var)
+        self.progress.pack(pady=5)
+
+        # Start / Generate buttons
+        btn_frame = ctk.CTkFrame(self)
+        btn_frame.pack(pady=10)
+
+        self.scan_btn = ctk.CTkButton(btn_frame, text="Scan Folder for GPS Photos", width=250, command=self.start_scan_thread)
+        self.scan_btn.pack(side="left", padx=10)
+
+        self.generate_btn = ctk.CTkButton(btn_frame, text="Generate Map from Selected", width=250, state="disabled", command=self.start_generate_thread)
+        self.generate_btn.pack(side="left", padx=10)
+
+        # Photo selection list (scrollable)
+        self.photo_list_frame = ctk.CTkScrollableFrame(self, width=700, height=300)
+        self.photo_list_frame.pack(pady=10, fill="both", expand=True)
+
+        self.select_all_btn = ctk.CTkButton(self, text="Select All", width=120, command=self.select_all)
+        self.select_all_btn.pack(side="left", padx=10, pady=5)
+
+        self.deselect_all_btn = ctk.CTkButton(self, text="Deselect All", width=120, command=self.deselect_all)
+        self.deselect_all_btn.pack(side="left", padx=10, pady=5)
+
+    def browse_photos(self):
+        path = filedialog.askdirectory(initialdir=self.photo_folder_var.get())
+        if path:
+            self.photo_folder_var.set(path)
+
+    def browse_output(self):
+        path = filedialog.askdirectory(initialdir=self.output_folder_var.get())
+        if path:
+            self.output_folder_var.set(path)
+
+    def start_scan_thread(self):
+        if self.processing:
+            return
+        self.processing = True
+        self.scan_btn.configure(state="disabled")
+        self.generate_btn.configure(state="disabled")
+        self.status_var.set("Scanning photos...")
+        self.progress_var.set(0)
+
+        # Clear previous list
+        for widget in self.photo_list_frame.winfo_children():
+            widget.destroy()
+        self.photo_vars.clear()
+        self.locations.clear()
+        self.all_files.clear()
+
+        thread = threading.Thread(target=self.scan_photos)
+        thread.start()
+
+    def scan_photos(self):
+        indir = self.photo_folder_var.get()
+        files = [f for f in os.listdir(indir) if f.lower().endswith(('.jpg', '.jpeg'))]
+        total = len(files)
+
+        if total == 0:
+            self.after(0, lambda: self.update_status("No JPG/JPEG photos found.", "orange"))
+            self.finish_scan()
+            return
+
+        gps_count = 0
+        for i, filename in enumerate(files):
+            filepath = os.path.join(indir, filename)
+            has_gps = False
+            try:
+                with open(filepath, "rb") as f:
+                    tags = exifread.process_file(f)
+
+                lat = tags.get("GPS GPSLatitude")
+                lon = tags.get("GPS GPSLongitude")
+                lat_ref = tags.get("GPS GPSLatitudeRef")
+                lon_ref = tags.get("GPS GPSLongitudeRef")
+
+                if lat and lon and lat_ref and lon_ref:
+                    lat_dec = self.gps_to_decimal(lat.values, lat_ref.values)
+                    lon_dec = self.gps_to_decimal(lon.values, lon_ref.values)
+                    timestamp = str(tags.get("EXIF DateTimeOriginal", "Unknown"))
+
+                    self.locations.append({
+                        "lat": lat_dec,
+                        "lon": lon_dec,
+                        "time": timestamp,
+                        "photo": filename,
+                        "photo_path": filepath,
+                        "photo_uri": Path(filepath).as_uri()
+                    })
+                    gps_count += 1
+                    has_gps = True
+
+            except Exception as e:
+                print(f"Error scanning {filename}: {e}")
+
+            # Add checkbox to list
+            self.after(0, lambda fn=filename, hg=has_gps: self.add_photo_checkbox(fn, hg))
+
+            self.after(0, lambda v=(i+1)/total, s=f"Scanned {i+1}/{total}: {filename}": self.update_progress(v, s))
+
+        msg = f"Scan complete: {gps_count}/{total} photos have GPS data."
+        self.after(0, lambda: self.update_status(msg, "green" if gps_count > 0 else "orange"))
+        self.after(0, self.finish_scan)
+
+    def add_photo_checkbox(self, filename, has_gps):
+        var = ctk.BooleanVar(value=has_gps)  # pre-check if has GPS
+        self.photo_vars[filename] = var
+
+        row = ctk.CTkFrame(self.photo_list_frame)
+        row.pack(fill="x", pady=2)
+
+        ctk.CTkCheckBox(row, text=filename, variable=var, text_color="green" if has_gps else "gray").pack(side="left")
+        ctk.CTkLabel(row, text="GPS" if has_gps else "No GPS", text_color="green" if has_gps else "red", width=80).pack(side="right")
+
+    def select_all(self):
+        for var in self.photo_vars.values():
+            var.set(True)
+
+    def deselect_all(self):
+        for var in self.photo_vars.values():
+            var.set(False)
+
+    def finish_scan(self):
+        self.processing = False
+        self.scan_btn.configure(state="normal")
+        self.generate_btn.configure(state="normal" if any(v.get() for v in self.photo_vars.values()) else "disabled")
+        self.progress_var.set(1.0)
+
+    def start_generate_thread(self):
+        if self.processing:
+            return
+        self.processing = True
+        self.generate_btn.configure(state="disabled")
+        self.scan_btn.configure(state="disabled")
+        self.status_var.set("Generating map from selected photos...")
+        self.progress_var.set(0)
+
+        thread = threading.Thread(target=self.generate_map)
+        thread.start()
+
+    def generate_map(self):
+        outdir = self.output_folder_var.get()
+        selected_locations = [loc for loc in self.locations
+                              if self.photo_vars.get(loc["photo"], ctk.BooleanVar(value=False)).get()]
+
+        if not selected_locations:
+            self.after(0, lambda: self.update_status("No photos selected for mapping.", "orange"))
+            self.finish()
+            return
+
+        m = folium.Map(location=[selected_locations[0]["lat"], selected_locations[0]["lon"]], zoom_start=13, tiles="OpenStreetMap")
+
+        for loc in selected_locations:
+            popup_html = f"""
+            <b>Time:</b> {loc['time']}<br>
+            <b>Photo:</b> {loc['photo']}<br>
+            <img src="{loc['photo_uri']}" width="200" height="auto">
+            """
+            folium.Marker(
+                [loc["lat"], loc["lon"]],
+                popup=folium.Popup(popup_html, max_width=300)
+            ).add_to(m)
+
+        html_path = os.path.join(outdir, f"surveillance_map_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html")
+        m.save(html_path)
+
+        # ... after m.save(html_path)
+        webbrowser.open(f"file:///{html_path.replace('//', '/')}")
+        self.after(0, lambda: self.update_status(f"Map opened in browser!\nHTML: {html_path}\nJPG: {static_path}", "green"))
+
+        # Save static image + generate PDF report
+        try:
+            img_data = m._to_png(8)
+            img = Image.open(io.BytesIO(img_data))
+            if img.mode == 'RGBA':
+                img = img.convert('RGB')
+            static_path = os.path.join(outdir, f"surveillance_map_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg")
+            img.save(static_path, "JPEG", quality=92, optimize=True)
+
+            # ── NEW: Generate PDF report ──
+            from fpdf import FPDF  # move this import here or to top if preferred
+
+            pdf = FPDF()
+            pdf.add_page()
+            pdf.set_font("Arial", "B", 16)
+            pdf.cell(0, 10, "HPI Surveillance Report", ln=1, align="C")
+            pdf.ln(10)
+
+            pdf.set_font("Arial", "", 12)
+            pdf.cell(0, 10, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=1)
+            pdf.cell(0, 10, f"Photos with GPS: {len(selected_locations)}", ln=1)
+            pdf.ln(5)
+
+            # Add static map image to PDF
+            pdf.image(static_path, x=10, y=pdf.get_y(), w=190)
+            pdf.ln(105)  # space after map image
+
+            # Optional: Add a simple table or list of locations
+            pdf.set_font("Arial", "B", 12)
+            pdf.cell(0, 10, "Locations Summary:", ln=1)
+            pdf.set_font("Arial", "", 10)
+            pdf.cell(90, 8, "Photo", border=1)
+            pdf.cell(50, 8, "Time", border=1)
+            pdf.cell(50, 8, "Coordinates", border=1, ln=1)
+
+            for loc in selected_locations:
+                pdf.cell(90, 8, loc["photo"][:30] + "..." if len(loc["photo"]) > 30 else loc["photo"], border=1)
+                pdf.cell(50, 8, loc["time"][:19], border=1)
+                pdf.cell(50, 8, f"{loc['lat']:.6f}, {loc['lon']:.6f}", border=1, ln=1)
+
+            pdf_path = os.path.join(outdir, f"hpi_surveillance_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf")
+            pdf.output(pdf_path)
+
+            msg = f"Map & Report generated!\nHTML: {html_path}\nJPG: {static_path}\nPDF: {pdf_path}"
+            self.after(0, lambda: self.update_status(msg, "green"))
+
+        except Exception as e:
+            print(f"Error during map/PDF save: {e}")
+            self.after(0, lambda: self.update_status(f"HTML saved: {html_path}\n(Additional files failed: {e})", "orange"))
+
+        self.finish()
+
+    def gps_to_decimal(self, gps_data, ref):
+        degrees = float(gps_data[0].num) / float(gps_data[0].den)
+        minutes = float(gps_data[1].num) / float(gps_data[1].den) / 60.0
+        seconds = float(gps_data[2].num) / float(gps_data[2].den) / 3600.0
+        decimal = degrees + minutes + seconds
+        if ref in ["S", "W"]:
+            decimal = -decimal
+        return decimal
+
+    def update_progress(self, value, text):
+        self.progress_var.set(value)
+        self.status_var.set(text)
+
+    def update_status(self, text, color="gray"):
+        self.status_var.set(text)
+        self.status_label.configure(text_color=color)
+
+    def finish(self):
+        self.processing = False
+        self.scan_btn.configure(state="normal")
+        self.generate_btn.configure(state="normal")
+        self.progress_var.set(1.0)
+        messagebox.showinfo("Done", self.status_var.get())
+
+if __name__ == "__main__":
+    app = SurveillanceMapGUI()
+    app.mainloop()

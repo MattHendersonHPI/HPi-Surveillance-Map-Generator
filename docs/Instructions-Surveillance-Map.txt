@@ -1,0 +1,27 @@
+
+
+cd /d "C:\Projects\HPi Surveillance Map Generator"
+venv\Scripts\activate
+python surveillance_map_gui.py
+
+
+
+
+
+
+
+
+###################################
+@echo off
+cd /d "C:\Projects\HPi Surveillance Map Generator"
+cmd /c "venv\Scripts\activate.bat && python surveillance_map_gui.py"
+
+###########################################
+
+C:\Projects\HPi Surveillance Map Generator\assets\logo.png
+
+
+
+Sample_$DATE_TAKEN_YYYY-$DATE_TAKEN_MM-$DATE_TAKEN_DD_$DATE_TAKEN_HH-$DATE_TAKEN_mm-$DATE_TAKEN_SS
+
+
